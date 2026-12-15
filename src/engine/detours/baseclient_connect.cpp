@@ -1,0 +1,329 @@
+#include "cbase.h"
+#include "../engine_patches.h"
+#include "inetchannel.h"
+#include <util.h>
+//#include <netadr.h>
+#ifdef _WIN32
+#include <psapi.h>
+#endif
+//#include "util/networkmanager.h"
+
+// CBaseClient::Connect (__thiscall on x86, see EP_EDX)
+typedef void( __fastcall *Function_BaseClient_Connect_t )(
+    void *thisClient EP_EDX,
+    const char *playerName,
+    int userID,
+    INetChannel *netChannel,
+    bool isFakePlayer,
+    int challenge );
+
+#if !defined( _WIN32 )
+/*
+    Linux bin/linux64/engine.so (stripped; found through its "CBaseClient::Connect"
+    COM_TimestampedLog string, at 0x39DB20 in that build):
+    ```
+    55                  push rbp
+    31 C0               xor eax, eax
+    48 89 E5            mov rbp, rsp
+    41 57               push r15
+    49 89 F7            mov r15, rsi            ; playerName
+    41 56               push r14
+    49 89 CE            mov r14, rcx            ; netChannel
+    41 55 41 54         push r13; push r12
+    49 89 FC            mov r12, rdi            ; this
+    53                  push rbx
+    48 8D 3D ? ? ? ?    lea rdi, "CBaseClient::Connect"
+    44 89 C3            mov ebx, r8d            ; isFakePlayer
+    48 83 EC 18         sub rsp, 18h
+    89 55 CC            mov [rbp-34h], edx      ; userID
+    44 89 4D C8         mov [rbp-38h], r9d      ; challenge
+    E8                  call COM_TimestampedLog
+    ```
+*/
+const char *CLIENT_CONNECT_SIG =
+    "\x55\x31\xC0\x48\x89\xE5\x41\x57\x49\x89\xF7\x41\x56\x49\x89\xCE"
+    "\x41\x55\x41\x54\x49\x89\xFC\x53\x48\x8D\x3D\x00\x00\x00\x00\x44"
+    "\x89\xC3\x48\x83\xEC\x18\x89\x55\xCC\x44\x89\x4D\xC8\xE8";
+const char *CLIENT_CONNECT_MASK =
+    "xxxxxxxxxxxxxxxx"
+    "xxxxxxxxxxx????x"
+    "xxxxxxxxxxxxxx";
+
+#elif defined( PLATFORM_64BITS )
+
+/*
+    To find the CBaseClient::Connect pattern, we can use the fact that the first
+    instruction in it is: `COM_TimestampedLog("CBaseClient::Connect")` to find it
+    easily in IDA (using `Search > Text`).
+
+    Setup IDA to show 10 opcode bytes: `Options > General > Number of opcode bytes
+    (non-graph): 10`
+
+    For bin/x64/engine.dll, you will find a disassembly like this:
+    ```
+    .text:0000000180062270                               ; =============== S U B R O U T I N E =======================================
+    .text:0000000180062270
+    .text:0000000180062270
+    .text:0000000180062270                               sub_180062270   proc near               ; CODE XREF: sub_18012F7E0+2E↓p
+    .text:0000000180062270                                                                       ; DATA XREF: .rdata:0000000180362F40↓o ...
+    .text:0000000180062270
+    .text:0000000180062270                               arg_0           = qword ptr  8
+    .text:0000000180062270                               arg_8           = qword ptr  10h
+    .text:0000000180062270                               arg_10          = qword ptr  18h
+    .text:0000000180062270                               arg_20          = byte ptr  28h
+    .text:0000000180062270                               arg_28          = dword ptr  30h
+    .text:0000000180062270
+    .text:0000000180062270 48 89 5C 24 08                                mov     [rsp+arg_0], rbx
+    .text:0000000180062275 48 89 6C 24 10                                mov     [rsp+arg_8], rbp
+    .text:000000018006227A 48 89 74 24 18                                mov     [rsp+arg_10], rsi
+    .text:000000018006227F 57                                            push    rdi
+    .text:0000000180062280 48 83 EC 20                                   sub     rsp, 20h
+    .text:0000000180062284 48 8B D9                                      mov     rbx, rcx
+    .text:0000000180062287 49 8B E9                                      mov     rbp, r9
+    .text:000000018006228A 48 8D 0D 5F 0F 30 00                          lea     rcx, aCbaseclientCon ; "CBaseClient::Connect"
+    .text:0000000180062291 41 8B F8                                      mov     edi, r8d
+    ... etc
+    ```
+
+    Subtract `0x180000000` from the function's address to get the true offset
+    (`0x62270` in this example). This can be used later to verify dynamically
+    found addresses.
+
+    Extract the opcode bytes and create a signature with a corresponding mask.
+    First create a variant to perform a byte search in IDA, replacing memory
+    references with a `?`
+
+    A memory reference is any operand that points to a specific memory address,
+    such as the four-byte offset in the `LEA` instruction above.
+
+
+    In IDA go to `Search > Sequence of bytes` and enter the constructed
+    signature:
+
+    ```
+    48 89 5C 24 08
+    48 89 6C 24 10
+    48 89 74 24 18
+    57
+    48 83 EC 20
+    48 8B D9
+    49 8B E9
+    48 8D 0D ? ? ? ?
+    41 8B
+    ```
+
+    If you get only a single result you know the signature is unique enough
+    to be used.
+
+    Then start building CLIENT_CONNECT_SIG and CLIENT_CONNECT_MASK. Prefix
+    all bytes with \x. Replace memory references with `\x00` and mark their
+    positions with `?` in the mask.
+*/
+
+// First 35 bytes of the function, wildcarding the four-byte offset in the LEA instruction.
+const char *CLIENT_CONNECT_SIG =
+    "\x48\x89\x5C\x24\x08\x48\x89\x6C\x24\x10\x48\x89\x74\x24\x18"
+    "\x57\x48\x83\xEC\x20\x48\x8B\xD9\x49\x8B\xE9\x48\x8D\x0D\x00"
+    "\x00\x00\x00\x41\x8B";
+
+const char *CLIENT_CONNECT_MASK =
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx????xx";
+
+#else
+
+// x86 engine.dll (bin/engine.dll), CBaseClient::Connect at 0x10080F80 in that build:
+//   push ebp; mov ebp,esp; push ebx; push esi; push edi
+//   push offset "CBaseClient::Connect"; mov esi,ecx; call [COM_TimestampedLog] ...
+// (the earlier x86 mask was one byte short after the first wildcard, so it never matched)
+const char *CLIENT_CONNECT_SIG =
+    "\x55\x8B\xEC\x53\x56\x57\x68\x00\x00\x00\x00\x8B\xF1\xFF\x15\x00"
+    "\x00\x00\x00\x83\xC4\x04\xE8\x00\x00\x00\x00\x6A\x0E\x8B\xC8\x8B"
+    "\x10\xFF\x52\x6C\x8B\x06\x8B\xCE\xFF\x50\x68\x6A\x20\xE8\x00\x00"
+    "\x00\x00\x83\xC4\x04\x85\xC0\x74\x0E\x68\x00\x00\x00\x00\x8B\xC8"
+    "\xE8\x00\x00\x00\x00\xEB\x02";
+
+const char *CLIENT_CONNECT_MASK =
+    "xxxxxxx????xxxx????xxxx????xxxxx"
+    "xxxxxxxxxxxxxx????xxxxxxxx????xx"
+    "x????xx";
+
+#endif
+
+static Function_BaseClient_Connect_t OriginalClientConnect = nullptr;
+
+struct ClientWithNetChannel
+{
+    void *client;
+    INetChannel *netChannel;
+};
+
+// Static map of connected clients to their user id so we can fetch em later
+static CUtlMap< int, ClientWithNetChannel > connectedClients;
+
+static int s_OffsetConVars;
+static int s_OffsetConVarsChanged;
+
+#pragma warning( disable : 4189 )  // Disable warning about unused variable
+
+void __fastcall DetourClientConnect(
+    void *thisClient EP_EDX,
+    const char *playerName,
+    int userID,
+    INetChannel *pNetChannel,
+    bool bFakePlayer,
+    int retryChallenge )
+{
+    if ( !bFakePlayer )
+    {
+        int version = pNetChannel->GetProtocolVersion();
+        const char *address = pNetChannel->GetAddress();
+        //netadr_t remote = pNetChannel->GetRemoteAddress();
+        //DevWarning( "Detour: Client connecting with name %s (#%i) (protocol version: %i, address: %s, port: %i)\n", playerName, userID, version, address, remote.GetPort() );
+    }
+    else
+    {
+        DevWarning( "Detour: Fake player connecting with name %s (#%i)\n", playerName, userID );
+    }
+
+    OriginalClientConnect( thisClient EP_EDX_ARG, playerName, userID, pNetChannel, bFakePlayer, retryChallenge );
+
+#ifdef PLATFORM_64BITS
+    BEGIN_MEMORY_LAYOUT( Client, thisClient );
+#ifdef _WIN32
+    SKIP_UNKNOWN_TO( Client, 16 );
+#else
+    // Linux engine.so: the same fields 8 bytes further on (Connect stores m_UserID at
+    // [this+20h] and m_ConVars at [this+98h]; Windows x64 has 18h and 90h)
+    SKIP_UNKNOWN_TO( Client, 24 );
+#endif
+
+    DEFINE_INT( Client, clientSlot );
+    DEFINE_INT( Client, entityIndex );
+    DEFINE_INT( Client, validateUserID );
+    DEFINE_STRING( Client, validateName, MAX_PLAYER_NAME_LENGTH );
+    DEFINE_STRING( Client, guid, SIGNED_GUID_LEN + 1 );  // +1 for null terminator
+
+    DEFINE_TYPE( Client, CSteamID, validateSteamId );
+
+    DEFINE_INT( Client, friendsID );
+    DEFINE_STRING( Client, friendsName, MAX_PLAYER_NAME_LENGTH );
+
+    s_OffsetConVars = DEFINE_PTR( Client, KeyValues *, conVars );  // offset: 144
+    s_OffsetConVarsChanged = DEFINE_BOOL( Client, conVarsChanged );
+    DEFINE_BOOL( Client, conVarsInitiallySet );
+    DEFINE_BOOL( Client, sentServerInfo );
+
+    DEFINE_PTR( Client, void *, serverObject );  // offset: 160
+    DEFINE_BOOL( Client, isHLTV );
+
+    END_MEMORY_LAYOUT( Client );
+#else
+    // int validateUserID = *( int * )( ( uintptr_t )thisClient + 0x10 );
+    // int entityIndex = *( int * )( ( uintptr_t )thisClient + 0x0C );
+    // const char *validateName = ( const char * )( ( uintptr_t )thisClient + 0x14 );
+    //// Offset of m_SteamID from CBaseClient
+    //// CSteamID *steamId = ( CSteamID * )( ( uintptr_t )thisClient + 0x5C ); // wont be set yet
+    //// Offset of m_ConVars from CBaseClient
+    //// KeyValues *conVars = ( KeyValues * )( ( uintptr_t )thisClient + 0x84 );
+    //// Offset of m_pServer from CBaseClient
+    // void *serverObject = *( void ** )( ( uintptr_t )thisClient + 0x8C );
+    // x86 layout, relative to the IClient 'this' the engine passes (checked against
+    // CBaseClient::Connect in bin/engine.dll: m_UserID 0x10, m_ConVars 0x84, m_Server 0x8C)
+    BEGIN_MEMORY_LAYOUT( Client, thisClient );
+    SKIP_UNKNOWN_TO( Client, 0x0C );  // Skip to entityIndex at 0x0C
+    DEFINE_INT( Client, entityIndex );
+    DEFINE_INT( Client, validateUserID );                           // At 0x10
+    DEFINE_STRING( Client, validateName, MAX_PLAYER_NAME_LENGTH );  // At 0x14
+
+    SKIP_UNKNOWN_TO( Client, 0x58 );  // CSteamID at 0x58 (after the 33-byte GUID, 8-byte aligned)
+    DEFINE_TYPE( Client, CSteamID, validateSteamId );
+
+    SKIP_UNKNOWN_TO( Client, 0x84 );  // Skip to conVars at 0x84
+    s_OffsetConVars = DEFINE_PTR( Client, KeyValues *, conVars );
+    DEFINE_BOOL( Client, conVarsChanged );
+    DEFINE_BOOL( Client, conVarsInitiallySet );
+
+    // Skip to serverObject at 0x8C (skipping friendsID, friendsName, etc.)
+    SKIP_UNKNOWN_TO( Client, 0x8C );
+
+    DEFINE_PTR( Client, void *, serverObject );  // At 0x8C
+    END_MEMORY_LAYOUT( Client );
+#endif
+    const CSteamID *steamId = engine->GetClientSteamID(
+        engine->PEntityOfEntIndex( entityIndex ) );
+
+    // Check that our alignment is correct
+    // ( steamId can be NULL here: singleplayer and bots have no Steam ID yet, see below )
+    Assert( userID == validateUserID );
+    Assert( Q_strcmp( validateName, playerName ) == 0 );
+
+    // Since we need a pointer to the server object in order to apply the CheckPassword detour, we do it here
+    // where the CBaseClient has a pointer to the CBaseServer object as a member.
+    // Srcbox: GetClientSteamID returns NULL until Steam has validated the player ( and for
+    // bots, or when Steam is offline ), so this crashed on connect. It's only informational here.
+    const char *steamIdAsString = steamId ? steamId->Render() : "STEAM_ID_PENDING";
+    // HandleCheckPasswordDetour( serverObject, steamIdAsString );
+
+    ClientWithNetChannel info;
+    info.client = thisClient;
+    info.netChannel = pNetChannel;
+    connectedClients.Insert( userID, info );
+
+#ifdef LUA_SDK
+    // Registers this connection with the Lua network manager. Without it, net/Networks messages
+    // (e.g. GMod's properties: Remove, Ignite, ...) were never sent in either direction.
+    g_pNetworkManager->BindClient( userID, pNetChannel );
+#else
+    //g_pNetworkManager->BindClient( userID, pNetChannel );
+#endif
+}
+
+#pragma warning( default : 4189 )  // Enable warning about unused variable
+
+void Engine_PlayerAllowNewUserInfo( CBasePlayer *pPlayer, const char *userInfoName )
+{
+    unsigned short index = connectedClients.Find( pPlayer->GetUserID() );
+
+    if ( index == connectedClients.InvalidIndex() )
+    {
+        DevWarning( "No client connect object found for player.\n" );
+        return;
+    }
+
+    ClientWithNetChannel info = connectedClients.Element( index );
+
+    KeyValues *conVars = GET_MEMORY_PTR( info.client, s_OffsetConVars, KeyValues );
+
+    if ( conVars->GetString( userInfoName, nullptr ) == nullptr )
+    {
+        conVars->SetString( userInfoName, "" );
+    }
+}
+
+void ApplyClientConnectDetour()
+{
+    HMODULE hModule = GetModuleHandle( "engine.dll" );
+    DWORD_PTR functionAddress = FindPattern( hModule, CLIENT_CONNECT_SIG, CLIENT_CONNECT_MASK );
+    DWORD_PTR baseAddress = GetModuleBaseAddress( hModule );
+
+    // DWORD_PTR expectedAsInIda = baseAddress + 0x62270;
+    // bool same = ( functionAddress ) == ( expectedAsInIda );
+
+    if ( !functionAddress )
+    {
+        DevWarning( "Failed to find BaseClient::Connect function address!\n" );
+        return;
+    }
+
+    SetDefLessFunc( connectedClients );
+
+    if ( MH_CreateHook( ( LPVOID )functionAddress, ( LPVOID )&DetourClientConnect, reinterpret_cast< LPVOID * >( &OriginalClientConnect ) ) != MH_OK )
+    {
+        DevWarning( "Failed to hook ClientConnect.\n" );
+        Assert( 0 );
+    }
+    else
+    {
+        MH_EnableHook( ( LPVOID )functionAddress );
+    }
+}

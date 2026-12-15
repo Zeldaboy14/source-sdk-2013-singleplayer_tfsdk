@@ -116,6 +116,10 @@ extern ConVar tf_mm_servermode;
 #include "econ_item_system.h"
 #endif // USES_ECON_ITEMS
 
+#ifdef WITH_ENGINE_PATCHES
+#include <../engine/engine_patches.h>
+#endif
+
 #ifdef CSTRIKE_DLL // BOTPORT: TODO: move these ifdefs out
 #include "bot/bot.h"
 #endif
@@ -743,6 +747,10 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 
 	// init the gamestatsupload connection
 	gamestatsuploader->InitConnection();
+#endif
+
+#ifdef WITH_ENGINE_PATCHES
+	ApplyMultiplayerSavePatch();
 #endif
 
 	return true;

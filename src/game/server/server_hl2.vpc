@@ -10,12 +10,17 @@ $Macro GAMENAME 	"mod_hl2" [$SOURCESDK]
 
 $Include "$SRCDIR\game\server\server_base.vpc"
 
+//-----------------------------------------
+// Engine Patchs (Experiment)
+//-----------------------------------------
+$Include "$SRCDIR\engine\engine_patches_server.vpc"
+
 $Configuration
 {
 	$Compiler
 	{
-		$AdditionalIncludeDirectories	"$BASE;$SRCDIR\game\shared\hl2;.\hl2"
-		$PreprocessorDefinitions		"$BASE;HL2_DLL;USES_SAVERESTORE"
+		$AdditionalIncludeDirectories	"$BASE;$SRCDIR\game\shared\hl2;.\hl2;$SRCDIR\thirdparty\lighthook"
+		$PreprocessorDefinitions		"$BASE;HL2_DLL;USES_SAVERESTORE;WITH_ENGINE_PATCHES"
 	}
 }
 

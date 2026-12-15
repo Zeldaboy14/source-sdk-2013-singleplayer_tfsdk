@@ -11,12 +11,17 @@ $Macro GAMENAME 	"mod_hl2" [$SOURCESDK]
 $Include "$SRCDIR\game\client\client_base.vpc"
 $Include "$SRCDIR\game\protobuf_include.vpc"
 
+//-----------------------------------------
+// Engine Patchs (Experiment)
+//-----------------------------------------
+$Include "$SRCDIR\engine\engine_patches_client.vpc"
+
 $Configuration
 {
 	$Compiler
 	{
-		$AdditionalIncludeDirectories	".\hl2;.\hl2\elements;$SRCDIR\game\shared\hl2;$BASE"
-		$PreprocessorDefinitions		"$BASE;HL2_CLIENT_DLL"
+		$AdditionalIncludeDirectories	".\hl2;.\hl2\elements;$SRCDIR\game\shared\hl2;$SRCDIR\thirdparty\mem;$BASE;$SRCDIR\thirdparty\lighthook"
+		$PreprocessorDefinitions		"$BASE;HL2_CLIENT_DLL;WITH_ENGINE_PATCHES"
 	}
 }
 
@@ -95,7 +100,6 @@ $Project "Client (HL2)"
 			$File	"hl2\hl_in_main.cpp"
 			$File	"hl2\hl_prediction.cpp"
 			$File	"hl2\hud_ammo.cpp"
-			$File	"hl2\hud_autoaim.cpp"
 			$File	"hl2\hud_battery.cpp"
 			$File	"hl2\hud_blood.cpp"
 			$File	"hl2\hud_credits.cpp"

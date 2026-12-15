@@ -1046,5 +1046,7 @@ $Project
 
 		$ImpLibexternal steam_api	[!$WIN64]
 		$ImpLibexternal steam_api64	[$WIN64]
+		
+        $Lib    "bass"
 	}
 }

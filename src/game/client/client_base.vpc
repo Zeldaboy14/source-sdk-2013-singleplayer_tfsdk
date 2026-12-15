@@ -1274,6 +1274,8 @@ $Project
 		$Lib   "libz" [$WINDOWS]
 
 		//$Libexternal	libz [$LINUXALL]
+		
+        $Lib    "bass"
  	}
 
 }
