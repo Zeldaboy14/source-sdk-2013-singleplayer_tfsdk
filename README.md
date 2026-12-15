@@ -1,3 +1,9 @@
+# Singleplayer support for the TFSDK
+
+A fork of the sdk, specialized in Singleplayer support, due to lack of support on the current sdk.
+
+Specific fixs are provided, to make it work as-expected. For now, just a patch for changelevel2 is provided, but more will be in store for the future
+
 # Source SDK 2013
 
 Source code for Source SDK 2013.
