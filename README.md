@@ -2,7 +2,7 @@
 
 A fork of the sdk, specialized in Singleplayer support, due to lack of support on the current sdk.
 
-Specific fixs are provided, to make it work as-expected. For now, just a patch for changelevel2 is provided, but more will be in store for the future
+Specific fixs are provided, to make it work as-expected. For now, a patch to changelevel2 to not have the weird black screen it had, and the save/restore fix, alongside a localbackdoor fix
 
 # Source SDK 2013
 
